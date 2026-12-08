@@ -40,37 +40,39 @@ public class CafePOSFrame extends JFrame {
     private TransactionService transactionService = new TransactionService();
     private List<Product> productList = new ArrayList<>();
     private Order currentOrder;
-    private int orderCounter = 1;
 
     private JTextField txtCust = new JTextField("Guest", 10);
     private JTextField txtCashier = new JTextField("Esha", 10);
     private JComboBox<String> cmbProduct = new JComboBox<>();
     private JSpinner spnQty = new JSpinner(new SpinnerNumberModel(1, 1, 50, 1));
     private DefaultTableModel cartModel = new DefaultTableModel(new String[]{"Menu", "Qty", "Price", "Subtotal"}, 0);
-    private JLabel lblTotal = new JLabel("Total (+10% PPN): Rp 0");
+    private JLabel lblTotal = new JLabel("Total (+10% VAT): Rp 0");
 
     private JTextField txtProdId = new JTextField();
     private JTextField txtProdName = new JTextField();
     private JTextField txtProdPrice = new JTextField();
     private JTextField txtProdStock = new JTextField();
     private JTable tblMenu;
-    private DefaultTableModel menuModel = new DefaultTableModel(new String[]{"ID", "Name", "Price", "Stock"}, 0);
+    private DefaultTableModel menuModel = new DefaultTableModel(new String[]{"ID", "Name", "Price", "Stock"}, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+    };
     private String selectedProductId = null;
 
-    private DefaultTableModel historyModel = new DefaultTableModel(new String[]{"Order ID", "Date", "Customer", "Cashier", "Total"}, 0);
+    private DefaultTableModel historyModel = new DefaultTableModel(new String[]{"Order ID", "Date", "Customer", "Cashier", "Total"}, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+    };
 
     public CafePOSFrame() {
         setTitle("Cafe Cashier POS");
         setSize(860, 540);
         setLocationRelativeTo(null);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
-
-        if (productService.getAll().isEmpty()) {
-            productService.addProduct(new Product("P01", "Cold Brew", 18000, 30));
-            productService.addProduct(new Product("P02", "Oolong Macchiato", 22000, 25));
-            productService.addProduct(new Product("P03", "Nagasari", 16000, 25));
-            productService.addProduct(new Product("P04", "Chicken Crunch Wrap Supreme", 30000, 35));
-        }
 
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("1. Cashier (POS)", createPOSPanel());
@@ -80,10 +82,6 @@ public class CafePOSFrame extends JFrame {
 
         newOrder();
         loadData();
-    }
-
-    private String generateNextOrderId() {
-        return String.format("ORD-%03d", orderCounter++);
     }
 
     private JPanel createPOSPanel() {
@@ -123,7 +121,7 @@ public class CafePOSFrame extends JFrame {
     }
 
     private void newOrder() {
-        String nextId = generateNextOrderId();
+        String nextId = transactionService.generateNextOrderId();
         currentOrder = new Order(nextId, txtCust.getText().trim(), txtCashier.getText().trim());
         refreshCart();
     }
@@ -143,7 +141,7 @@ public class CafePOSFrame extends JFrame {
         }
 
         if (qty + qtyInCart > selected.getStock()) {
-            JOptionPane.showMessageDialog(this, "Stok tidak cukup! Sisa stok: " + selected.getStock(),
+            JOptionPane.showMessageDialog(this, "Insufficient stock! Remaining stock: " + selected.getStock(),
                     "Validation Error", JOptionPane.ERROR_MESSAGE);
             return;
         }
@@ -161,22 +159,24 @@ public class CafePOSFrame extends JFrame {
             });
         }
         double totalWithTax = sub + new Ppn().calculateTax(sub);
-        lblTotal.setText("Total (+10% PPN): Rp " + (int) totalWithTax);
+        lblTotal.setText("Total (+10% VAT): Rp " + (int) totalWithTax);
     }
 
     private void checkoutModal() {
         if (currentOrder.getItems().isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Keranjang masih kosong!");
+            JOptionPane.showMessageDialog(this, "Your cart is still empty!",
+                    "Validation Error", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
         if (txtCust.getText().trim().isEmpty() || txtCashier.getText().trim().isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Customer dan Cashier tidak boleh kosong!",
+            JOptionPane.showMessageDialog(this, "Customer and Cashier fields cannot be empty!",
                     "Validation Error", JOptionPane.ERROR_MESSAGE);
             return;
         }
 
-        Order finalOrder = new Order(currentOrder.getOrderId(), txtCust.getText().trim(), txtCashier.getText().trim());
+        String freshOrderId = transactionService.generateNextOrderId();
+        Order finalOrder = new Order(freshOrderId, txtCust.getText().trim(), txtCashier.getText().trim());
         for (OrderItem item : currentOrder.getItems()) {
             finalOrder.addItem(item.getProduct(), item.getQuantity());
         }
@@ -190,7 +190,7 @@ public class CafePOSFrame extends JFrame {
 
         String[] options = {"Cash", "QRIS"};
         int choice = JOptionPane.showOptionDialog(this,
-                "Total Tagihan: Rp " + (int) grandTotal + "\nPilih metode pembayaran:",
+                "Total Bill: Rp " + (int) grandTotal + "\nSelect payment method:",
                 "Checkout Payment", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
                 null, options, options[0]);
 
@@ -199,36 +199,36 @@ public class CafePOSFrame extends JFrame {
         IPaymentMethod payment;
         try {
             if (choice == 0) {
-                String input = JOptionPane.showInputDialog(this, "Masukkan uang tunai (Rp):");
+                String input = JOptionPane.showInputDialog(this, "Enter cash amount (Rp):");
                 if (input == null) return;
                 payment = new CashPayment(Double.parseDouble(input.trim()));
             } else {
-                String wallet = JOptionPane.showInputDialog(this, "Nama E-Wallet (GoPay/Dana/OVO):");
+                String wallet = JOptionPane.showInputDialog(this, "E-Wallet Provider (GoPay/Dana/OVO):");
                 if (wallet == null || wallet.trim().isEmpty()) return;
                 payment = new QRISPayment(wallet.trim());
             }
         } catch (NumberFormatException ex) {
-            JOptionPane.showMessageDialog(this, "Nominal pembayaran harus berupa angka!",
+            JOptionPane.showMessageDialog(this, "Payment amount must be a valid number!",
                     "Error", JOptionPane.ERROR_MESSAGE);
             return;
         }
 
         if (transactionService.checkout(finalOrder, payment, ppn)) {
-            String infoBayar = (payment instanceof CashPayment)
-                    ? "Cash | Kembalian: Rp " + (int) ((CashPayment) payment).getChange(grandTotal)
+            String paymentInfo = (payment instanceof CashPayment)
+                    ? "Cash | Change: Rp " + (int) ((CashPayment) payment).getChange(grandTotal)
                     : "QRIS (" + ((QRISPayment) payment).geteWallet() + ")";
 
             JOptionPane.showMessageDialog(this,
-                    "TRANSAKSI BERHASIL!\nOrder ID: " + finalOrder.getOrderId()
+                    "TRANSACTION SUCCESSFUL!\nOrder ID: " + finalOrder.getOrderId()
                     + "\nCustomer: " + finalOrder.getCustomerName()
                     + "\nTotal: Rp " + (int) grandTotal
-                    + "\nMetode: " + infoBayar,
-                    "Struk Pembayaran", JOptionPane.INFORMATION_MESSAGE);
+                    + "\nMethod: " + paymentInfo,
+                    "Payment Receipt", JOptionPane.INFORMATION_MESSAGE);
 
             newOrder();
             loadData();
         } else {
-            JOptionPane.showMessageDialog(this, "Pembayaran gagal! Uang kurang atau gagal menyimpan ke database.",
+            JOptionPane.showMessageDialog(this, "Payment failed! Insufficient cash or database error.",
                     "Error", JOptionPane.ERROR_MESSAGE);
         }
     }
@@ -239,7 +239,7 @@ public class CafePOSFrame extends JFrame {
 
         JPanel form = new JPanel(new GridLayout(4, 2, 10, 8));
         form.setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
-        form.add(new JLabel("Product ID (e.g. P04)"));
+        form.add(new JLabel("Product ID (e.g. P05)"));
         form.add(txtProdId);
         form.add(new JLabel("Menu Name"));
         form.add(txtProdName);
@@ -322,10 +322,14 @@ public class CafePOSFrame extends JFrame {
             Integer.parseInt(txtProdStock.getText().trim())
         );
 
-        productService.addProduct(pr);
-        JOptionPane.showMessageDialog(this, "Successfully saved");
-        loadData();
-        resetMenuForm();
+        if (productService.addProduct(pr)) {
+            JOptionPane.showMessageDialog(this, "Successfully saved");
+            resetMenuForm();
+            loadData();
+        } else {
+            JOptionPane.showMessageDialog(this, "Failed to save! Product ID might already exist.",
+                    "Database Error", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private void updateMenu() {
@@ -335,15 +339,21 @@ public class CafePOSFrame extends JFrame {
         }
         if (!validateMenuInput()) return;
 
-        productService.updateProduct(
+        Product updated = new Product(
             selectedProductId,
+            txtProdName.getText().trim(),
             Double.parseDouble(txtProdPrice.getText().trim()),
             Integer.parseInt(txtProdStock.getText().trim())
         );
 
-        JOptionPane.showMessageDialog(this, "Successfully updated");
-        loadData();
-        resetMenuForm();
+        if (productService.updateProduct(updated)) {
+            JOptionPane.showMessageDialog(this, "Successfully updated");
+            resetMenuForm();
+            loadData();
+        } else {
+            JOptionPane.showMessageDialog(this, "Failed to update menu!",
+                    "Database Error", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private void deleteMenu() {
@@ -352,14 +362,20 @@ public class CafePOSFrame extends JFrame {
             return;
         }
 
-        productService.deleteProduct(selectedProductId);
-        JOptionPane.showMessageDialog(this, "Successfully deleted");
-        loadData();
-        resetMenuForm();
+        if (productService.deleteProduct(selectedProductId)) {
+            JOptionPane.showMessageDialog(this, "Successfully deleted");
+            resetMenuForm();
+            loadData();
+        } else {
+            JOptionPane.showMessageDialog(this, "Failed to delete! Product may still be referenced in order history.",
+                    "Database Error", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private void fillMenuForm() {
         int row = tblMenu.getSelectedRow();
+        if (row < 0 || row >= menuModel.getRowCount()) return;
+
         selectedProductId = menuModel.getValueAt(row, 0).toString();
         txtProdId.setText(selectedProductId);
         txtProdId.setEditable(false);
@@ -375,7 +391,9 @@ public class CafePOSFrame extends JFrame {
         txtProdPrice.setText("");
         txtProdStock.setText("");
         selectedProductId = null;
-        tblMenu.clearSelection();
+        if (tblMenu != null) {
+            tblMenu.clearSelection();
+        }
     }
 
     private JPanel createHistoryPanel() {
@@ -386,12 +404,15 @@ public class CafePOSFrame extends JFrame {
     }
 
     private void loadData() {
+        if (tblMenu != null) {
+            tblMenu.clearSelection();
+        }
         cmbProduct.removeAllItems();
         menuModel.setRowCount(0);
         productList = productService.getAll();
 
         for (Product pr : productList) {
-            cmbProduct.addItem(pr.getName() + " - Rp" + (int) pr.getPrice() + " (Stok: " + pr.getStock() + ")");
+            cmbProduct.addItem(pr.getName() + " - Rp" + (int) pr.getPrice() + " (Stock: " + pr.getStock() + ")");
             menuModel.addRow(new Object[]{pr.getId(), pr.getName(), pr.getPrice(), pr.getStock()});
         }
 
